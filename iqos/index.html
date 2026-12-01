@@ -169,6 +169,21 @@ details[open] summary { margin-bottom: 10px; }
         <button id="clearLog" class="small">Clear</button>
       </div>
     </div>
+    <p class="note">Tap a note right as you do the action, so the log shows the exact time.</p>
+    <div class="row">
+      <button class="small" data-mark="Holder OUT of charger">Holder out</button>
+      <button class="small" data-mark="Holder IN charger">Holder in</button>
+      <button class="small" data-mark="Pressed button">Button</button>
+      <button class="small" data-mark="Cable IN">Cable in</button>
+      <button class="small" data-mark="Cable OUT">Cable out</button>
+      <button class="small" data-mark="Session started">Session start</button>
+      <button class="small" data-mark="Session ended">Session end</button>
+    </div>
+    <div class="row">
+      <input id="markText" type="text" placeholder="Your own note" autocomplete="off" style="flex:1;min-width:160px">
+      <button id="markBtn" class="small">Add note</button>
+    </div>
+    <label class="row" for="pollOn"><input id="pollOn" type="checkbox" style="width:20px;height:20px"> Watch values that do not notify, every 2 s (logs changes only)</label>
     <pre id="log" tabindex="0">Ready.</pre>
   </section>
 </main>
@@ -285,10 +300,11 @@ details[open] summary { margin-bottom: 10px; }
     box.appendChild(val);
 
     var actions = el("div", "row");
-    var h = { c: c, readBtn: null, notifyBtn: null, notifying: false, show: null };
+    var h = { c: c, readBtn: null, notifyBtn: null, notifying: false, show: null, last: undefined, val: val };
 
     h.show = function (dv, source) {
       val.textContent = describe(dv, c.uuid);
+      h.last = toHex(dv);
       log(source + " " + labelUuid(c.uuid) + "  " + toHex(dv));
       if (shortUuid(c.uuid) === "2a19" && dv.byteLength > 0) $("devBatt").textContent = dv.getUint8(0) + "%";
     };
@@ -378,6 +394,7 @@ details[open] summary { margin-bottom: 10px; }
 
   function onDisconnected() {
     log("Device disconnected");
+    stopPoll();
     setState("Disconnected", "err");
     $("disconnect").disabled = true;
     $("connect").disabled = false;
@@ -453,6 +470,45 @@ details[open] summary { margin-bottom: 10px; }
       log("Copy was refused. The log is selected, so use the system Copy.", true);
     }
   }
+
+  var pollTimer = null, polling = false;
+  async function pollTick() {
+    if (polling || !device || !device.gatt.connected) return;
+    polling = true;
+    try {
+      for (var i = 0; i < handles.length; i++) {
+        var h = handles[i];
+        if (!h.readBtn || h.notifyBtn) continue;
+        try {
+          var dv = await h.c.readValue();
+          var hx = toHex(dv);
+          if (h.last !== undefined && hx !== h.last) log("CHANGED " + labelUuid(h.c.uuid) + "  " + hx);
+          h.last = hx;
+          h.val.textContent = describe(dv, h.c.uuid);
+        } catch (e) { /* skip this round */ }
+      }
+    } finally { polling = false; }
+  }
+  function startPoll() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(pollTick, 2000);
+    log("Watching readable values every 2 s");
+  }
+  function stopPoll() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; log("Stopped watching values"); }
+    $("pollOn").checked = false;
+  }
+  $("pollOn").addEventListener("change", function () { if (this.checked) startPoll(); else stopPoll(); });
+
+  function mark(text) {
+    text = (text || "").trim();
+    if (!text) return;
+    log("MARK  " + text);
+  }
+  $("markBtn").addEventListener("click", function () { mark($("markText").value); $("markText").value = ""; });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-mark]"), function (b) {
+    b.addEventListener("click", function () { mark(b.getAttribute("data-mark")); });
+  });
 
   $("connect").addEventListener("click", connect);
   $("disconnect").addEventListener("click", disconnect);
