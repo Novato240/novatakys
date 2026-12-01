@@ -234,6 +234,17 @@ details[open] summary { margin-bottom: 10px; }
     return out;
   }
 
+  function full(n) {
+    if (typeof n === "string") return n;
+    var hex = n.toString(16);
+    hex = hex.length <= 4 ? "0000" + hex.padStart(4, "0") : hex.padStart(8, "0");
+    return hex + "-0000-1000-8000-00805f9b34fb";
+  }
+  function errText(e) {
+    if (e && e.message) return (e.name ? e.name + ": " : "") + e.message;
+    try { return "error value " + JSON.stringify(e); } catch (x) { return "error value " + String(e); }
+  }
+
   function parseUuids(text) {
     var out = [], bad = [];
     text.split(",").forEach(function (raw) {
@@ -378,11 +389,18 @@ details[open] summary { margin-bottom: 10px; }
   async function connect() {
     var parsed = parseUuids($("customUuids").value);
     if (parsed.bad.length) { log("Ignored invalid UUID(s): " + parsed.bad.join(", "), true); }
-    var optional = STD_SERVICES.concat(parsed.ok);
+    var optional = STD_SERVICES.concat(parsed.ok).map(full);
     try {
       setState("Scanning…");
       log("Opening the device picker");
-      device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: optional });
+      try {
+        device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: optional });
+      } catch (first) {
+        if (first && first.name === "NotFoundError") throw first;
+        log("Picker request failed (" + errText(first) + "). Retrying as a plain scan with no service list.", true);
+        device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true });
+        log("Plain scan worked, so only standard services will be visible.");
+      }
       $("devName").textContent = device.name || "(no name)";
       $("devId").textContent = device.id || "(hidden)";
       device.addEventListener("gattserverdisconnected", onDisconnected);
@@ -404,7 +422,7 @@ details[open] summary { margin-bottom: 10px; }
         log("Bluetooth was blocked (" + e.name + "). If the picker never opened, the page is running in a frame that does not allow Bluetooth.", true);
       } else {
         setState("Failed", "err");
-        log("Connection failed: " + (e && e.message ? e.message : e), true);
+        log("Connection failed: " + errText(e), true);
       }
     }
   }
